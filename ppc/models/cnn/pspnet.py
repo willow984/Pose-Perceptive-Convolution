@@ -7,13 +7,8 @@ import models.cnn.extractors as extractors
 class PSPModule(nn.Module):
     def __init__(self, features, out_features=1024, sizes=(1, 2, 3, 6)):
         super(PSPModule, self).__init__()
-        self.stages = []
-        self.stages = nn.ModuleList(
-            [self._make_stage(features, size) for size in sizes]
-        )
-        self.bottleneck = nn.Conv2d(
-            features * (len(sizes) + 1), out_features, kernel_size=1
-        )
+        self.stages = nn.ModuleList([self._make_stage(features, size) for size in sizes])
+        self.bottleneck = nn.Conv2d(features * (len(sizes) + 1), out_features, kernel_size=1)
         self.relu = nn.ReLU()
 
     def _make_stage(self, features, size):
@@ -23,10 +18,7 @@ class PSPModule(nn.Module):
 
     def forward(self, feats):
         h, w = feats.size(2), feats.size(3)
-        priors = [
-            F.upsample(input=stage(feats), size=(h, w), mode='bilinear')
-            for stage in self.stages
-        ] + [feats]
+        priors = [F.upsample(input=stage(feats), size=(h, w), mode='bilinear') for stage in self.stages] + [feats]
         bottle = self.bottleneck(torch.cat(priors, 1))
         return self.relu(bottle)
 
@@ -46,93 +38,52 @@ class PSPUpsample(nn.Module):
 
 
 class Modified_PSPNet(nn.Module):
-    def __init__(self, n_classes=22, sizes=(1, 2, 3, 6), psp_size=2048,
-                 deep_features_size=1024, backend='resnet18', pretrained=True
-                 ):
+    def __init__(self, n_classes=22, sizes=(1, 2, 3, 6), psp_size=2048, deep_features_size=1024, backend='resnet18', pretrained=True, ppc_layers=None, ppc_reduction=16):
         super(Modified_PSPNet, self).__init__()
-        self.feats = getattr(extractors, backend)(pretrained)
+        self.feats = getattr(extractors, backend)(pretrained, ppc_layers=ppc_layers, ppc_reduction=ppc_reduction)
         self.psp = PSPModule(psp_size, 1024, sizes)
         self.drop_1 = nn.Dropout2d(p=0.3)
-
         self.up_1 = PSPUpsample(1024, 256)
         self.up_2 = PSPUpsample(256, 64)
         self.up_3 = PSPUpsample(64, 64)
-
         self.drop_2 = nn.Dropout2d(p=0.15)
-        self.final = nn.Sequential(
-            nn.Conv2d(64, 64, kernel_size=1),
-        )
-
-        self.final_seg = nn.Sequential(
-            nn.Conv2d(64, n_classes, kernel_size=1),
-            nn.LogSoftmax()
-        )
-
-        self.classifier = nn.Sequential(
-            nn.Linear(deep_features_size, 256),
-            nn.ReLU(),
-            nn.Linear(256, n_classes)
-        )
+        self.final = nn.Sequential(nn.Conv2d(64, 64, kernel_size=1))
+        self.final_seg = nn.Sequential(nn.Conv2d(64, n_classes, kernel_size=1), nn.LogSoftmax())
+        self.classifier = nn.Sequential(nn.Linear(deep_features_size, 256), nn.ReLU(), nn.Linear(256, n_classes))
 
     def forward(self, x):
         f, class_f = self.feats(x)
         p = self.psp(f)
         p = self.drop_1(p)
-
         p = self.up_1(p)
         p = self.drop_2(p)
-
         p = self.up_2(p)
         p = self.drop_2(p)
-
         p = self.up_3(p)
-
         return self.final(p), self.final_seg(p).permute(0, 2, 3, 1).contiguous()
 
 
 class PSPNet(nn.Module):
-    def __init__(
-            self, n_classes=22, sizes=(1, 2, 3, 6), psp_size=2048,
-            deep_features_size=1024, backend='resnet18', pretrained=True
-    ):
+    def __init__(self, n_classes=22, sizes=(1, 2, 3, 6), psp_size=2048, deep_features_size=1024, backend='resnet18', pretrained=True, ppc_layers=None, ppc_reduction=16):
         super(PSPNet, self).__init__()
-        self.feats = getattr(extractors, backend)(pretrained)
+        self.feats = getattr(extractors, backend)(pretrained, ppc_layers=ppc_layers, ppc_reduction=ppc_reduction)
         self.psp = PSPModule(psp_size, 1024, sizes)
         self.drop_1 = nn.Dropout2d(p=0.3)
-
         self.up_1 = PSPUpsample(1024, 256)
         self.up_2 = PSPUpsample(256, 64)
         self.up_3 = PSPUpsample(64, 64)
-
         self.drop_2 = nn.Dropout2d(p=0.15)
-        self.final = nn.Sequential(
-            # nn.Conv2d(64, 32, kernel_size=1),
-            nn.Conv2d(64, 64, kernel_size=1),
-            nn.LogSoftmax()
-        )
-
-        self.final_seg = nn.Sequential(
-            nn.Conv2d(64, n_classes, kernel_size=1),
-            nn.LogSoftmax()
-        )
-
-        self.classifier = nn.Sequential(
-            nn.Linear(deep_features_size, 256),
-            nn.ReLU(),
-            nn.Linear(256, n_classes)
-        )
+        self.final = nn.Sequential(nn.Conv2d(64, 64, kernel_size=1), nn.LogSoftmax())
+        self.final_seg = nn.Sequential(nn.Conv2d(64, n_classes, kernel_size=1), nn.LogSoftmax())
+        self.classifier = nn.Sequential(nn.Linear(deep_features_size, 256), nn.ReLU(), nn.Linear(256, n_classes))
 
     def forward(self, x):
         f, class_f = self.feats(x)
         p = self.psp(f)
         p = self.drop_1(p)
-
         p = self.up_1(p)
         p = self.drop_2(p)
-
         p = self.up_2(p)
         p = self.drop_2(p)
-
         p = self.up_3(p)
-
         return self.final(p), self.final_seg(p).permute(0, 2, 3, 1).contiguous()
